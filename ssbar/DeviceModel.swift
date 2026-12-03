@@ -51,6 +51,7 @@ enum SSCommand: Equatable {
     case eqPreset(String)
     case eqCustom([Double])
     case saveMouse
+    case saveHeadset
 
     var args: [String] {
         switch self {
@@ -62,6 +63,7 @@ enum SSCommand: Equatable {
         case .eqCustom(let values):
             return ["eq", "--custom", values.map(DeviceModel.fmtEqBand).joined(separator: ",")]
         case .saveMouse: return ["save", "mouse"]
+        case .saveHeadset: return ["save", "headset"]
         }
     }
 }
@@ -182,6 +184,10 @@ final class DeviceModel: ObservableObject {
         enqueue(.eqCustom(eqCustom))
     }
 
+    func saveHeadset() {
+        enqueue(.saveHeadset)
+    }
+
     static func fmtEqBand(_ v: Double) -> String {
         v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)
     }
@@ -192,7 +198,8 @@ final class DeviceModel: ObservableObject {
             switch (pending, c) {
             case (.dpi, .dpi), (.polling, .polling), (.sidetone, .sidetone),
                  (.inactive, .inactive), (.eqPreset, .eqPreset),
-                 (.eqCustom, .eqCustom), (.saveMouse, .saveMouse):
+                 (.eqCustom, .eqCustom), (.saveMouse, .saveMouse),
+                 (.saveHeadset, .saveHeadset):
                 return true
             default:
                 return false

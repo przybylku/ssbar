@@ -159,6 +159,19 @@ struct ContentView: View {
                 .padding(.vertical, 4)
             }
             .font(.callout)
+
+            Text("Changing EQ while audio is playing can glitch playback on this headset (firmware limitation). Power-cycle the headset to recover.")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+
+            HStack {
+                Text("Headset changes are live — Save writes them to flash.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Button("Save to headset") { model.saveHeadset() }
+            }
+            .padding(.top, 2)
         }
     }
 

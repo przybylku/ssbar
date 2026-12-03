@@ -55,14 +55,14 @@ enum Cmd {
     Dpi { presets: String },
     /// Set the mouse polling rate in Hz (125/250/500/1000). Live only.
     Polling { rate: u16 },
-    /// Set headset sidetone level 0-3 (auto-saved to the headset)
+    /// Set headset sidetone level 0-3 (live; add --save to persist)
     Sidetone {
         level: u8,
-        /// Do not persist to the headset (live only)
+        /// Also save the setting to the headset's flash memory
         #[arg(long)]
-        no_save: bool,
+        save: bool,
     },
-    /// Set the headset 10-band equalizer (auto-saved)
+    /// Set the headset 10-band equalizer (live; add --save to persist)
     Eq {
         /// Built-in preset
         #[arg(long, value_enum)]
@@ -70,16 +70,16 @@ enum Cmd {
         /// Custom bands in dB, comma-separated, 10 values (-12..+12, step 0.5)
         #[arg(long)]
         custom: Option<String>,
-        /// Do not persist to the headset (live only)
+        /// Also save the setting to the headset's flash memory
         #[arg(long)]
-        no_save: bool,
+        save: bool,
     },
-    /// Set headset auto-sleep after N inactive minutes (0-90, auto-saved)
+    /// Set headset auto-sleep after N inactive minutes, 0-90 (live; --save to persist)
     Inactive {
         minutes: u8,
-        /// Do not persist to the headset (live only)
+        /// Also save the setting to the headset's flash memory
         #[arg(long)]
-        no_save: bool,
+        save: bool,
     },
     /// Save live settings to the device's onboard memory (flash)
     Save { device: DeviceArg },
@@ -179,17 +179,17 @@ fn run(cmd: &Cmd) -> Result<Option<String>, String> {
             Ok(Some(format!("Polling rate set (live): {rate} Hz — run `sscore save mouse` to persist")))
         }
 
-        Cmd::Sidetone { level, no_save } => {
+        Cmd::Sidetone { level, save } => {
             let dev = open_headset(&mut ctx)?;
-            arctis7p::set_sidetone(&dev, *level, !*no_save)?;
-            Ok(Some(if *no_save {
-                format!("Sidetone set to {level}/3 (live only)")
-            } else {
+            arctis7p::set_sidetone(&dev, *level, *save)?;
+            Ok(Some(if *save {
                 format!("Sidetone set to {level}/3 (saved to headset)")
+            } else {
+                format!("Sidetone set to {level}/3 (live only)")
             }))
         }
 
-        Cmd::Eq { preset, custom, no_save } => {
+        Cmd::Eq { preset, custom, save } => {
             let dev = open_headset(&mut ctx)?;
             let bands = if let Some(p) = preset {
                 match p {
@@ -204,20 +204,20 @@ fn run(cmd: &Cmd) -> Result<Option<String>, String> {
             } else {
                 return Err("specify --preset <flat|bass|smile|focus> or --custom \"v1,...,v10\"".into());
             };
-            arctis7p::set_eq(&dev, &bands, !*no_save)?;
-            Ok(Some(if *no_save {
-                "Equalizer set (live only)".into()
-            } else {
+            arctis7p::set_eq(&dev, &bands, *save)?;
+            Ok(Some(if *save {
                 "Equalizer set (saved to headset)".into()
+            } else {
+                "Equalizer set (live only)".into()
             }))
         }
 
-        Cmd::Inactive { minutes, no_save } => {
+        Cmd::Inactive { minutes, save } => {
             let dev = open_headset(&mut ctx)?;
-            arctis7p::set_inactive(&dev, *minutes, !*no_save)?;
+            arctis7p::set_inactive(&dev, *minutes, *save)?;
             Ok(Some(format!(
                 "Auto-sleep set to {minutes} min{}",
-                if *no_save { " (live only)" } else { " (saved to headset)" }
+                if *save { " (saved to headset)" } else { " (live only)" }
             )))
         }
 
