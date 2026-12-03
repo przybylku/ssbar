@@ -1,0 +1,23 @@
+# Changelog
+
+## v0.1.0 — 2026-12-03
+
+First public release.
+
+- `sscore` — Rust HID core + CLI: status/battery (JSON), DPI presets with
+  per-axis X/Y, polling rate, sidetone, 10-band EQ (presets + custom),
+  auto-sleep, save-to-flash, and a `listen` mode streaming ChatMix dial and
+  DPI-button events as JSON lines. Cross-process device lock, settle delay
+  after writes, unit tests for the DPI/EQ byte encodings.
+- `ssbar` — macOS menu bar app (no Dock icon): battery indicators for the
+  Rival 3 Wireless Gen 2 and Arctis 7+, live ChatMix display, DPI/polling/
+  sidetone/EQ/sleep controls, launch-at-login. Commands are serialized and
+  debounced to protect playback (rapid EQ writes used to corrupt audio on
+  the Arctis 7+).
+- `scripts/build-app.sh` — builds both parts and bundles `SSBar.app`
+  (ad-hoc signed) without Xcode.
+- GitHub Actions: CI (cargo test + swiftc build) and release workflow that
+  produces a DMG on every `v*` tag.
+
+Supported hardware: SteelSeries Rival 3 Wireless Gen 2 (1038:1872) and
+Arctis 7+ (1038:220e, plus PS5/Xbox/Destiny variants).
