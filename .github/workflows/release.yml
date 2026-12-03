@@ -11,23 +11,67 @@ jobs:
     permissions:
       contents: write
 
+    env:
+      # flips to 'true' automatically once the Apple secrets below are
+      # configured — until then releases are ad-hoc signed (Gatekeeper
+      # shows "Open Anyway" instructions on first launch).
+      HAS_CERTS: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
+
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install dmgbuild
+        run: pip3 install dmgbuild
+
       - name: Build the app bundle
         run: ./scripts/build-app.sh
 
-      - name: Package DMG
+      # ---------- optional Developer ID signing ----------
+      # Requires secrets (see README "Releases & notarization"):
+      #   APPLE_CERTIFICATE_BASE64   base64 of the "Developer ID Application" .p12
+      #   APPLE_CERTIFICATE_PASSWORD password of that .p12
+      #   APPLE_DEVELOPER_ID_NAME     e.g. "Developer ID Application: Jakub (AB12CD34EF)"
+      - name: Import Developer ID certificate
+        if: env.HAS_CERTS == 'true'
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+
+      - name: Sign SSBar.app with Developer ID
+        if: env.HAS_CERTS == 'true'
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          hdiutil create \
-            -volname SSBar \
-            -srcfolder build/SSBar.app \
-            -ov \
-            -format UDZO \
-            "build/SSBar-${VERSION}.dmg"
+          codesign --force --options runtime --timestamp \
+            --sign "${{ secrets.APPLE_DEVELOPER_ID_NAME }}" \
+            build/SSBar.app/Contents/MacOS/sscore
+          codesign --force --options runtime --timestamp \
+            --sign "${{ secrets.APPLE_DEVELOPER_ID_NAME }}" \
+            build/SSBar.app
+
+      - name: Package DMG
+        run: ./scripts/make-dmg.sh
+
+      # ---------- optional notarization ----------
+      # Requires additional secrets:
+      #   APPLE_ID             Apple ID of the developer account
+      #   APPLE_APP_PASSWORD   app-specific password for notarytool
+      #   APPLE_TEAM_ID        team ID
+      - name: Notarize and staple the DMG
+        if: env.HAS_CERTS == 'true'
+        run: |
+          xcrun notarytool store-credentials notary-profile \
+            --apple-id "${{ secrets.APPLE_ID }}" \
+            --password "${{ secrets.APPLE_APP_PASSWORD }}" \
+            --team-id "${{ secrets.APPLE_TEAM_ID }}"
+          xcrun notarytool submit build/SSBar-*.dmg \
+            --keychain-profile notary-profile --wait
+          xcrun stapler staple build/SSBar-*.dmg
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
@@ -37,11 +81,18 @@ jobs:
           body: |
             **SSBar ${{ github.ref_name }}**
 
-            Download `SSBar-*.dmg`, open it and drag **SSBar** to Applications.
-            On first launch use right-click → Open (the app is ad-hoc signed,
-            not notarized).
+            1. Open the DMG and drag **SSBar** onto the **Applications** shortcut.
+            2. Launch SSBar from Applications — its icon appears in the menu bar.
+
+            **If macOS blocks the first launch** (the release builds are
+            ad-hoc signed and not yet notarized):
+
+            - open **System Settings → Privacy & Security**, scroll down and
+              click **Open Anyway**; or
+            - run in Terminal:
+              `xattr -dr com.apple.quarantine /Applications/SSBar.app`
 
             > **Disclaimer:** unofficial software, not affiliated with
-            > SteelSeries. Provided AS IS with no warranty — you use it at
-            > your own risk. The authors are not responsible for damaged
-            > hardware. See the README for details and recovery paths.
+            > SteelSeries. Provided AS IS with **no warranty** — you use it
+            > entirely **at your own risk**. The authors are not responsible
+            > for damaged hardware. See the README for recovery paths.

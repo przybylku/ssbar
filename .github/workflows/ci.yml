@@ -37,3 +37,31 @@ jobs:
 
       - name: Bundle smoke test
         run: ./scripts/build-app.sh
+
+  dmg:
+    name: DMG packaging
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install dmgbuild
+        run: pip3 install dmgbuild
+
+      - name: Package DMG
+        run: ./scripts/make-dmg.sh
+
+      - name: DMG smoke test
+        run: |
+          MOUNT=$(hdiutil attach build/SSBar-*.dmg -nobrowse | tail -1 | cut -f3)
+          test -d "$MOUNT/SSBar.app"
+          test -L "$MOUNT/Applications"
+          test -f "$MOUNT/README-FIRST.txt"
+          test -f "$MOUNT/.DS_Store"
+          hdiutil detach "$MOUNT" -quiet
+          echo "DMG layout verified"
