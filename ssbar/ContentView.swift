@@ -160,7 +160,21 @@ struct ContentView: View {
             }
             .font(.callout)
 
-            Text("Changing EQ while audio is playing can glitch playback on this headset (firmware limitation). Power-cycle the headset to recover.")
+            if model.eqWaiting {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform")
+                        .font(.caption)
+                        .foregroundColor(.orange)
+                    Text("Audio is playing — EQ applies when you pause it.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button("Apply anyway") { model.applyEqNow() }
+                        .controlSize(.small)
+                }
+            }
+
+            Text("Writing EQ while audio streams corrupts playback on this headset (firmware limitation) — SSBar waits for a pause automatically. Power-cycle the headset to recover a broken state.")
                 .font(.caption2)
                 .foregroundColor(.secondary)
 

@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 import Foundation
 import ServiceManagement
 
@@ -48,8 +49,8 @@ enum SSCommand: Equatable {
     case polling(Int)
     case sidetone(Int)
     case inactive(Int)
-    case eqPreset(String)
-    case eqCustom([Double])
+    case eqPreset(String, force: Bool)
+    case eqCustom([Double], force: Bool)
     case saveMouse
     case saveHeadset
 
@@ -59,11 +60,25 @@ enum SSCommand: Equatable {
         case .polling(let hz): return ["polling", String(hz)]
         case .sidetone(let level): return ["sidetone", String(level)]
         case .inactive(let minutes): return ["inactive", String(minutes)]
-        case .eqPreset(let name): return ["eq", "--preset", name]
-        case .eqCustom(let values):
+        case .eqPreset(let name, _): return ["eq", "--preset", name]
+        case .eqCustom(let values, _):
             return ["eq", "--custom", values.map(DeviceModel.fmtEqBand).joined(separator: ",")]
         case .saveMouse: return ["save", "mouse"]
         case .saveHeadset: return ["save", "headset"]
+        }
+    }
+
+    /// Commands that must not run while the headset is streaming audio:
+    /// writing EQ frames mid-playback corrupts the Arctis 7+ DSP (firmware
+    /// limitation, verified on hardware — applying EQ while paused is safe).
+    var needsIdleHeadset: Bool {
+        switch self {
+        case .eqPreset(_, let force), .eqCustom(_, let force):
+            return !force
+        case .saveHeadset:
+            return true
+        default:
+            return false
         }
     }
 }
@@ -91,9 +106,11 @@ final class DeviceModel: ObservableObject {
     @Published var showCustomEq = false
     @Published var eqSelection: String = "flat"
     @Published var loginItemOn = false
+    @Published var eqWaiting = false
 
     private var queue: [SSCommand] = []
     private var workerActive = false
+    private var eqWaitStart: Date?
     private var timer: Timer?
     private var listener: Process?
     private var listenBuffer = Data()
@@ -176,12 +193,21 @@ final class DeviceModel: ObservableObject {
         case "focus": eqCustom = [-5.0, -1.0, -3.5, -2.5, 4.0, 6.0, 3.5, -3.5, 0.0, -3.5]
         default: eqCustom = Array(repeating: 0, count: 10)
         }
-        enqueue(.eqPreset(name))
+        enqueue(.eqPreset(name, force: false))
     }
 
     func applyEqCustom() {
         eqSelection = "custom" // deselect the segmented picker
-        enqueue(.eqCustom(eqCustom))
+        enqueue(.eqCustom(eqCustom, force: false))
+    }
+
+    /// Bypass the wait-for-idle gate and write EQ right now.
+    func applyEqNow() {
+        if eqSelection == "custom" {
+            enqueue(.eqCustom(eqCustom, force: true))
+        } else {
+            enqueue(.eqPreset(eqSelection, force: true))
+        }
     }
 
     func saveHeadset() {
@@ -211,7 +237,9 @@ final class DeviceModel: ObservableObject {
 
     /// Single long-lived worker: processes one command at a time with
     /// breathing room between writes, then refreshes status once the queue
-    /// is empty.
+    /// is empty. EQ and headset-save commands are held back while the
+    /// headset is actively playing audio (writing them mid-playback
+    /// corrupts the Arctis DSP — verified on hardware; paused = safe).
     private func startWorkerIfNeeded() {
         guard !workerActive else { return }
         workerActive = true
@@ -221,6 +249,24 @@ final class DeviceModel: ObservableObject {
                     try? await Task.sleep(nanoseconds: 300_000_000)
                     continue
                 }
+                if let front = queue.first, front.needsIdleHeadset, headsetAudioPlaying() {
+                    if eqWaitStart == nil {
+                        eqWaitStart = Date()
+                    }
+                    eqWaiting = true
+                    if Date().timeIntervalSince(eqWaitStart!) > 120 {
+                        queue.removeFirst()
+                        eqWaitStart = nil
+                        eqWaiting = false
+                        lastError = "EQ skipped — audio kept playing. Pause playback or use Apply anyway."
+                    } else {
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    }
+                    continue
+                }
+                eqWaiting = false
+                eqWaitStart = nil
+
                 let cmd = queue.removeFirst()
                 do {
                     _ = try await run(cmd.args)
@@ -238,6 +284,52 @@ final class DeviceModel: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: audio activity detection (CoreAudio)
+
+    /// True when any Arctis output device currently streams audio.
+    private func headsetAudioPlaying() -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var count: UInt32 = 0
+        var csize = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &csize, &count) == noErr,
+            count > 0
+        else { return false }
+        var devices = [AudioObjectID](repeating: 0, count: Int(count))
+        var dsize = UInt32(MemoryLayout<AudioObjectID>.stride * Int(count))
+        guard AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &dsize, &devices) == noErr
+        else { return false }
+
+        for id in devices {
+            var name: CFString = "" as CFString
+            guard getProp(id, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, &name)
+            else { continue }
+            guard (name as String).localizedCaseInsensitiveContains("Arctis") else { continue }
+            var streams: UInt32 = 0
+            guard getProp(id, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput, &streams),
+                  streams > 0
+            else { continue }
+            var running: UInt32 = 0
+            if getProp(id, kAudioDevicePropertyDeviceIsRunningSomewhere,
+                       kAudioObjectPropertyScopeGlobal, &running), running == 1 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func getProp<T>(_ id: AudioObjectID, _ sel: AudioObjectPropertySelector,
+                            _ scope: AudioObjectPropertyScope, _ value: inout T) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: sel, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<T>.size)
+        return AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr
     }
 
     // MARK: login item

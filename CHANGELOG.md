@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.1.3 — 2026-12-03
+
+- **Root-caused the EQ audio corruption** (echo/overlapping sounds on the
+  Arctis 7+): the `0x33` EQ write itself resets the DSP whenever it lands
+  while audio is streaming — a firmware limitation (the official SSE software
+  behaves the same). Applying EQ while playback is paused is 100% safe.
+  Verified with a phased on-hardware experiment (scripts/eq-audio-test.sh):
+  EQ live during playback breaks, EQ live while paused clean, sidetone and
+  status reads clean.
+- **SSBar now waits for a pause automatically**: the app detects active
+  playback on the Arctis via CoreAudio (`DeviceIsRunningSomewhere`) and holds
+  EQ/save commands until the stream stops, with an inline
+  "Audio is playing" notice and an "Apply anyway" escape hatch.
+- Headset writes are live-only by default (`--save` flag persists
+  explicitly); flash saves are never issued mid-playback.
+- CLI flags renamed accordingly: `sscore eq/sidetone/inactive --save`.
+
 ## v0.1.2 — 2026-12-03
 
 - **Dropdown redesign**: fixed-width label column so every control row

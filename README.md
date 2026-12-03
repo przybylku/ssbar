@@ -102,6 +102,11 @@ exactly what SteelSeries GG does.
 
 ## Known limitations
 
+- **Arctis 7+ firmware quirk (documented, worked around):** writing the EQ
+  while audio is streaming corrupts playback (echo/overlapping sounds) until
+  the headset is power-cycled. SSBar detects active playback via CoreAudio
+  and defers EQ/save writes until the stream stops; `Apply anyway` is
+  available if you really want it now. Applying EQ while paused is safe.
 - Arctis 7+ reports battery in 5 discrete levels (0-4) — a firmware limit.
 - No read-back of sidetone/DPI — the GUI starts from defaults.
 - Mouse illumination (zone colors) is not reverse-engineered for the wireless
