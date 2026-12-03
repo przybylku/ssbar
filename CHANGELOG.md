@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.1 — 2026-12-03
+
+- **Proper DMG installer**: Applications symlink, README-FIRST.txt with
+  install + Gatekeeper instructions, styled Finder window (headless layout
+  via dmgbuild — no AppleScript, works the same locally and in CI).
+- **Release workflow is notarization-ready**: define the Apple Developer ID
+  secrets listed in the README and every release is signed, notarized and
+  stapled automatically (until then releases are ad-hoc signed and Gatekeeper
+  shows an "Open Anyway" path on first launch).
+- CI now builds and verifies the DMG layout on every push/PR.
+
 ## v0.1.0 — 2026-12-03
 
 First public release.
