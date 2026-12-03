@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.2 — 2026-12-03
+
+- **Dropdown redesign**: fixed-width label column so every control row
+  aligns, device cards with icon badges, charging bolt inline with the
+  device name, ChatMix shown as two clean GAME/CHAT bars, segmented
+  pickers for polling/sleep/EQ, tidier custom-EQ grid and a reorganized
+  footer (login toggle + clock on one line, errors + buttons on the next).
+
 ## v0.1.1 — 2026-12-03
 
 - **Proper DMG installer**: Applications symlink, README-FIRST.txt with

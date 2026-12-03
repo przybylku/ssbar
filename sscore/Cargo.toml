@@ -1,6 +1,6 @@
 [package]
 name = "sscore"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "SteelSeries device control core (Rival 3 Wireless Gen 2, Arctis 7+) — talks pure HID"
 license = "MIT"
