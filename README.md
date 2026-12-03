@@ -31,9 +31,43 @@ reports land back-to-back while audio is streaming.
 
 ## Install
 
-Grab `SSBar-<version>.dmg` from [releases](../../releases), open it, and drag
-**SSBar** to `Applications`. First launch: right-click → Open (the app is
-ad-hoc signed, not notarized — see below).
+1. Download `SSBar-<version>.dmg` from [releases](../../releases) and open it.
+2. Drag **SSBar** onto the **Applications** shortcut in the DMG window.
+3. Launch SSBar from Applications — its icon (headphones) appears in the
+   menu bar. Enable **Launch at login** in the dropdown if you want.
+
+### First launch is blocked by Gatekeeper
+
+Release builds are currently **ad-hoc signed and not notarized**, so after a
+browser download macOS shows *"Apple could not verify SSBar is free of
+malware"*. To proceed, either:
+
+- open **System Settings → Privacy & Security**, scroll down to the
+  *"SSBar was blocked"* notice and click **Open Anyway**; or
+- run this in Terminal:
+
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/SSBar.app
+  ```
+
+Both are the standard, documented ways to run un-notarized open-source apps;
+nothing is modified on your system beyond clearing the quarantine flag.
+
+### Releases & notarization
+
+Notarization requires a paid Apple Developer ID (US$99/year). The release
+workflow is already **notarization-ready**: once the repo secrets below are
+configured, every `v*` release is signed with a Developer ID, notarized and
+stapled automatically — and the Gatekeeper warning disappears for everyone.
+
+| Secret | Value |
+|---|---|
+| `APPLE_CERTIFICATE_BASE64` | base64 of the "Developer ID Application" `.p12` |
+| `APPLE_CERTIFICATE_PASSWORD` | password of that `.p12` |
+| `APPLE_DEVELOPER_ID_NAME` | e.g. `Developer ID Application: Jakub (AB12CD34EF)` |
+| `APPLE_ID` | Apple ID of the developer account |
+| `APPLE_APP_PASSWORD` | app-specific password for notarytool |
+| `APPLE_TEAM_ID` | team ID |
 
 ## Build from source
 
