@@ -6,6 +6,7 @@
 //! (verified empirically on macOS).
 
 use hidapi::{HidApi, HidDevice};
+use std::os::unix::io::AsRawFd;
 
 pub const VENDOR_STEELSERIES: u16 = 0x1038;
 
@@ -92,4 +93,34 @@ pub fn read_expect(dev: &HidDevice, expect: u8, size: usize, tries: usize) -> Re
         }
     }
     Err("unexpected HID response".into())
+}
+
+/// Drop any pending unread input frames so later reads never see stale data.
+pub fn drain_input(dev: &HidDevice) {
+    let mut buf = [0u8; 128];
+    // short non-blocking reads until the queue runs dry
+    while dev.read_timeout(&mut buf, 10).map(|n| n > 0).unwrap_or(false) {}
+}
+
+// ---------- cross-process device lock ----------
+
+/// SteelSeries dongles misbehave when several processes talk to them at once
+/// (audio dropouts, overlapping frames). Serialize every sscore invocation
+/// with an advisory flock on a lock file in the temp directory.
+pub fn acquire_device_lock() -> Result<DeviceLock, String> {
+    let path = std::env::temp_dir().join("sscore.lock");
+    let f = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    let fd = f.as_raw_fd();
+    for _ in 0..30 {
+        let rc = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
+        if rc == 0 {
+            return Ok(DeviceLock { _file: f });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Err("timed out waiting for another sscore instance to release the device".into())
+}
+
+pub struct DeviceLock {
+    _file: std::fs::File, // released on drop
 }

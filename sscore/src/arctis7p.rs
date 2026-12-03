@@ -57,21 +57,31 @@ pub fn status(dev: &HidDevice) -> Result<Status, String> {
 }
 
 /// Sidetone level 0..3. Auto-saved to the headset (single save after the set).
-pub fn set_sidetone(dev: &HidDevice, level: u8) -> Result<(), String> {
+pub fn set_sidetone(dev: &HidDevice, level: u8, persist: bool) -> Result<(), String> {
     if level > 3 {
         return Err("sidetone level must be 0-3".into());
     }
     hid::write(dev, &[0x39, level])?;
-    save(dev)
+    settle(dev);
+    if persist {
+        save(dev)
+    } else {
+        Ok(())
+    }
 }
 
 /// Auto-sleep after N minutes of inactivity (0-90). Auto-saved.
-pub fn set_inactive(dev: &HidDevice, minutes: u8) -> Result<(), String> {
+pub fn set_inactive(dev: &HidDevice, minutes: u8, persist: bool) -> Result<(), String> {
     if minutes > 90 {
         return Err("inactive time must be 0-90 minutes".into());
     }
     hid::write(dev, &[0xA3, minutes])?;
-    save(dev)
+    settle(dev);
+    if persist {
+        save(dev)
+    } else {
+        Ok(())
+    }
 }
 
 pub type EqBands = [u8; EQ_BANDS];
@@ -82,13 +92,28 @@ pub const EQ_PRESET_SMILE: EqBands = [0x1e, 0x1b, 0x15, 0x10, 0x10, 0x13, 0x1b, 
 pub const EQ_PRESET_FOCUS: EqBands = [0x0e, 0x16, 0x11, 0x13, 0x20, 0x24, 0x1f, 0x11, 0x18, 0x11];
 
 /// Write a full 10-band EQ (raw wire bytes). Auto-saved.
-pub fn set_eq(dev: &HidDevice, bands: &EqBands) -> Result<(), String> {
+///
+/// The Arctis DSP glitches if reports land back-to-back while audio is
+/// streaming, so we give the device a moment after the EQ write and drain any
+/// pending input frames before saving to flash.
+pub fn set_eq(dev: &HidDevice, bands: &EqBands, persist: bool) -> Result<(), String> {
     let mut payload = [0u8; EQ_BANDS + 2];
     payload[0] = 0x33;
     payload[1..1 + EQ_BANDS].copy_from_slice(bands);
     payload[EQ_BANDS + 1] = 0x00;
     hid::write(dev, &payload)?;
-    save(dev)
+    settle(dev);
+    if persist {
+        save(dev)
+    } else {
+        Ok(())
+    }
+}
+
+/// Brief pause + input-queue drain after a write, before the next report.
+fn settle(dev: &HidDevice) {
+    std::thread::sleep(std::time::Duration::from_millis(180));
+    hid::drain_input(dev);
 }
 
 /// Convert 10 band gains (in dB, step 0.5, range -12..+12) to wire bytes.

@@ -56,7 +56,12 @@ enum Cmd {
     /// Set the mouse polling rate in Hz (125/250/500/1000). Live only.
     Polling { rate: u16 },
     /// Set headset sidetone level 0-3 (auto-saved to the headset)
-    Sidetone { level: u8 },
+    Sidetone {
+        level: u8,
+        /// Do not persist to the headset (live only)
+        #[arg(long)]
+        no_save: bool,
+    },
     /// Set the headset 10-band equalizer (auto-saved)
     Eq {
         /// Built-in preset
@@ -65,9 +70,17 @@ enum Cmd {
         /// Custom bands in dB, comma-separated, 10 values (-12..+12, step 0.5)
         #[arg(long)]
         custom: Option<String>,
+        /// Do not persist to the headset (live only)
+        #[arg(long)]
+        no_save: bool,
     },
     /// Set headset auto-sleep after N inactive minutes (0-90, auto-saved)
-    Inactive { minutes: u8 },
+    Inactive {
+        minutes: u8,
+        /// Do not persist to the headset (live only)
+        #[arg(long)]
+        no_save: bool,
+    },
     /// Save live settings to the device's onboard memory (flash)
     Save { device: DeviceArg },
     /// Stream live events (chatmix dial, DPI button) as JSON lines
@@ -100,7 +113,7 @@ struct StatusJson {
     headset: Option<HeadsetJson>,
 }
 
-fn main() -> ExitCode {
+fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     match run(&cli.cmd) {
         Ok(Some(msg)) => {
@@ -117,6 +130,14 @@ fn main() -> ExitCode {
 
 fn run(cmd: &Cmd) -> Result<Option<String>, String> {
     let mut ctx = hid::HidCtx::new().map_err(|e| format!("HID init failed: {e}"))?;
+
+    // Serialize all device access across processes (the long-lived listener
+    // reads a different interface and stays out of the lock).
+    let _lock = if matches!(cmd, Cmd::Listen) {
+        None
+    } else {
+        Some(hid::acquire_device_lock()?)
+    };
 
     match cmd {
         Cmd::Status { json } => {
@@ -158,13 +179,17 @@ fn run(cmd: &Cmd) -> Result<Option<String>, String> {
             Ok(Some(format!("Polling rate set (live): {rate} Hz — run `sscore save mouse` to persist")))
         }
 
-        Cmd::Sidetone { level } => {
+        Cmd::Sidetone { level, no_save } => {
             let dev = open_headset(&mut ctx)?;
-            arctis7p::set_sidetone(&dev, *level)?;
-            Ok(Some(format!("Sidetone set to {level}/3 (saved to headset)")))
+            arctis7p::set_sidetone(&dev, *level, !*no_save)?;
+            Ok(Some(if *no_save {
+                format!("Sidetone set to {level}/3 (live only)")
+            } else {
+                format!("Sidetone set to {level}/3 (saved to headset)")
+            }))
         }
 
-        Cmd::Eq { preset, custom } => {
+        Cmd::Eq { preset, custom, no_save } => {
             let dev = open_headset(&mut ctx)?;
             let bands = if let Some(p) = preset {
                 match p {
@@ -179,14 +204,21 @@ fn run(cmd: &Cmd) -> Result<Option<String>, String> {
             } else {
                 return Err("specify --preset <flat|bass|smile|focus> or --custom \"v1,...,v10\"".into());
             };
-            arctis7p::set_eq(&dev, &bands)?;
-            Ok(Some("Equalizer set (saved to headset)".into()))
+            arctis7p::set_eq(&dev, &bands, !*no_save)?;
+            Ok(Some(if *no_save {
+                "Equalizer set (live only)".into()
+            } else {
+                "Equalizer set (saved to headset)".into()
+            }))
         }
 
-        Cmd::Inactive { minutes } => {
+        Cmd::Inactive { minutes, no_save } => {
             let dev = open_headset(&mut ctx)?;
-            arctis7p::set_inactive(&dev, *minutes)?;
-            Ok(Some(format!("Auto-sleep set to {minutes} min (saved to headset)")))
+            arctis7p::set_inactive(&dev, *minutes, !*no_save)?;
+            Ok(Some(format!(
+                "Auto-sleep set to {minutes} min{}",
+                if *no_save { " (live only)" } else { " (saved to headset)" }
+            )))
         }
 
         Cmd::Save { device } => match device {
@@ -316,8 +348,8 @@ fn emit(e: &Event) {
 }
 
 fn listen(ctx: &mut hid::HidCtx) -> Result<Option<String>, String> {
-    println!("listening for events (Ctrl-C to stop)...");
-    let _ = std::io::stdout().flush();
+    eprintln!("listening for events (Ctrl-C to stop)...");
+    let _ = std::io::stderr().flush();
 
     // Headset ChatMix dial on interface 5.
     if let Ok(dev) = ctx.open_events(arctis7p::PID, arctis7p::EVENT_IFACE) {
