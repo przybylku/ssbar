@@ -35,6 +35,37 @@ struct MouseDpiEvent: Codable {
     var active: Int
 }
 
+// MARK: - command queue
+//
+// SteelSeries dongles misbehave when reports land back-to-back: rapid EQ
+// changes while audio is streaming make the Arctis DSP glitch (dropouts,
+// overlapping sounds). Every device write is therefore serialized through a
+// single worker with spacing between commands, and a newer command of the
+// same kind supersedes an older queued one.
+
+enum SSCommand: Equatable {
+    case dpi(String)
+    case polling(Int)
+    case sidetone(Int)
+    case inactive(Int)
+    case eqPreset(String)
+    case eqCustom([Double])
+    case saveMouse
+
+    var args: [String] {
+        switch self {
+        case .dpi(let s): return ["dpi", s]
+        case .polling(let hz): return ["polling", String(hz)]
+        case .sidetone(let level): return ["sidetone", String(level)]
+        case .inactive(let minutes): return ["inactive", String(minutes)]
+        case .eqPreset(let name): return ["eq", "--preset", name]
+        case .eqCustom(let values):
+            return ["eq", "--custom", values.map(DeviceModel.fmtEqBand).joined(separator: ",")]
+        case .saveMouse: return ["save", "mouse"]
+        }
+    }
+}
+
 // MARK: - model
 
 @MainActor
@@ -56,8 +87,11 @@ final class DeviceModel: ObservableObject {
     @Published var inactiveMinutes: Int = 30
     @Published var eqCustom: [Double] = Array(repeating: 0, count: 10)
     @Published var showCustomEq = false
+    @Published var eqSelection: String = "flat"
     @Published var loginItemOn = false
 
+    private var queue: [SSCommand] = []
+    private var workerActive = false
     private var timer: Timer?
     private var listener: Process?
     private var listenBuffer = Data()
@@ -67,16 +101,16 @@ final class DeviceModel: ObservableObject {
 
     init() {
         refreshLoginItemState()
-        poll()
+        refreshStatus()
         timer = Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.poll() }
+            Task { @MainActor in self?.refreshStatus() }
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.poll() }
+            Task { @MainActor in self?.refreshStatus() }
         }
         startListener()
     }
@@ -89,9 +123,6 @@ final class DeviceModel: ObservableObject {
         if lowMouse || lowHeadset {
             return "exclamationmark.triangle.fill"
         }
-        if mouse == nil && headset == nil {
-            return "headphones"
-        }
         return "headphones"
     }
 
@@ -99,9 +130,12 @@ final class DeviceModel: ObservableObject {
         menuIcon == "exclamationmark.triangle.fill"
     }
 
-    // MARK: polling
+    // MARK: status polling
 
-    func poll() {
+    /// Read device status (battery, chatmix) via sscore. Never called from
+    /// the command worker while a write is in flight — sscore serializes
+    /// access with a lock file anyway.
+    func refreshStatus() {
         Task { @MainActor in
             do {
                 let json = try await run(["status", "--json"])
@@ -123,15 +157,16 @@ final class DeviceModel: ObservableObject {
         }
     }
 
-    // MARK: commands
+    // MARK: commands (queued + serialized)
 
-    func applyDpi() { fire(["dpi", dpiText]) }
-    func saveMouse() { fire(["save", "mouse"]) }
-    func setPolling() { fire(["polling", String(polling)]) }
-    func setSidetone() { fire(["sidetone", String(Int(sidetone))]) }
-    func setInactive() { fire(["inactive", String(inactiveMinutes)]) }
+    func applyDpi() { enqueue(.dpi(dpiText)) }
+    func saveMouse() { enqueue(.saveMouse) }
+    func setPolling() { enqueue(.polling(polling)) }
+    func setSidetone() { enqueue(.sidetone(Int(sidetone))) }
+    func setInactive() { enqueue(.inactive(inactiveMinutes)) }
 
     func setEqPreset(_ name: String) {
+        eqSelection = name
         // seed the custom sliders with the preset so tweaking starts there
         switch name {
         case "bass": eqCustom = [3.5, 4.0, 1.0, -1.5, -1.5, -1.0, -1.0, -1.0, -1.0, 5.5]
@@ -139,25 +174,61 @@ final class DeviceModel: ObservableObject {
         case "focus": eqCustom = [-5.0, -1.0, -3.5, -2.5, 4.0, 6.0, 3.5, -3.5, 0.0, -3.5]
         default: eqCustom = Array(repeating: 0, count: 10)
         }
-        fire(["eq", "--preset", name])
+        enqueue(.eqPreset(name))
     }
 
     func applyEqCustom() {
-        fire(["eq", "--custom", eqCustom.map(Self.fmtEqBand).joined(separator: ",")])
+        eqSelection = "custom" // deselect the segmented picker
+        enqueue(.eqCustom(eqCustom))
     }
 
     static func fmtEqBand(_ v: Double) -> String {
         v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)
     }
 
-    private func fire(_ args: [String]) {
+    private func enqueue(_ c: SSCommand) {
+        // a newer command of the same kind supersedes an older queued one
+        queue.removeAll { pending in
+            switch (pending, c) {
+            case (.dpi, .dpi), (.polling, .polling), (.sidetone, .sidetone),
+                 (.inactive, .inactive), (.eqPreset, .eqPreset),
+                 (.eqCustom, .eqCustom), (.saveMouse, .saveMouse):
+                return true
+            default:
+                return false
+            }
+        }
+        queue.append(c)
+        startWorkerIfNeeded()
+    }
+
+    /// Single long-lived worker: processes one command at a time with
+    /// breathing room between writes, then refreshes status once the queue
+    /// is empty.
+    private func startWorkerIfNeeded() {
+        guard !workerActive else { return }
+        workerActive = true
         Task { @MainActor in
-            do {
-                _ = try await run(args)
-                lastError = nil
-                poll()
-            } catch {
-                lastError = "\(error)"
+            while true {
+                if queue.isEmpty {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    continue
+                }
+                let cmd = queue.removeFirst()
+                do {
+                    _ = try await run(cmd.args)
+                    lastError = nil
+                } catch {
+                    lastError = "\(error)"
+                    queue.removeAll()
+                }
+                // give the device breathing room between writes — the Arctis
+                // DSP glitches when reports land back-to-back while audio
+                // is streaming
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                if queue.isEmpty {
+                    refreshStatus()
+                }
             }
         }
     }

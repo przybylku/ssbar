@@ -142,10 +142,7 @@ struct ContentView: View {
             HStack {
                 Text("EQ")
                 Spacer()
-                Picker("", selection: Binding(
-                    get: { "custom" },
-                    set: { model.setEqPreset($0) }
-                )) {
+                Picker("", selection: $model.eqSelection) {
                     Text("Flat").tag("flat")
                     Text("Bass").tag("bass")
                     Text("Smile").tag("smile")
@@ -153,6 +150,11 @@ struct ContentView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 240)
+                .onChange(of: model.eqSelection) { newValue in
+                    // "custom" just deselects the picker after a custom apply
+                    guard newValue != "custom" else { return }
+                    model.setEqPreset(newValue)
+                }
             }
 
             DisclosureGroup("Custom EQ (dB)", isExpanded: $model.showCustomEq) {
@@ -217,7 +219,7 @@ struct ContentView: View {
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
-                Button("Refresh") { model.poll() }
+                Button("Refresh") { model.refreshStatus() }
                     .controlSize(.small)
                 Button("Quit") { NSApp.terminate(nil) }
                     .controlSize(.small)
