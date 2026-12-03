@@ -7,7 +7,7 @@ on:
 jobs:
   dmg:
     name: Build SSBar.app and package DMG
-    runs-on: macos-14
+    runs-on: macos-latest
     permissions:
       contents: write
 
