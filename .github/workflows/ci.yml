@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust:
+    name: Rust build + tests (sscore)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build
+        working-directory: sscore
+        run: cargo build --release
+
+      - name: Unit tests
+        working-directory: sscore
+        run: cargo test --release
+
+  swift:
+    name: Swift build + app bundle (ssbar)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Compile ssbar
+        run: |
+          mkdir -p build
+          swiftc -O -parse-as-library -o build/SSBar ssbar/*.swift
+
+      - name: Bundle smoke test
+        run: ./scripts/build-app.sh
