@@ -4,27 +4,29 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var model: DeviceModel
 
+    private let labelWidth: CGFloat = 92
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            devices
+        VStack(alignment: .leading, spacing: 14) {
+            devicesSection
 
             Divider()
-            mouseControls
+            mouseSection
 
             Divider()
-            headsetControls
+            headsetSection
 
             Divider()
             footer
         }
-        .padding(14)
-        .frame(width: 360)
+        .padding(16)
+        .frame(width: 380)
     }
 
-    // MARK: device cards
+    // MARK: - devices
 
     @ViewBuilder
-    private var devices: some View {
+    private var devicesSection: some View {
         if let m = model.mouse {
             DeviceRow(
                 icon: "computermouse",
@@ -48,73 +50,61 @@ struct ContentView: View {
             )
             if h.online {
                 ChatMixView(game: model.chatmixGame, chat: model.chatmixChat)
-                    .padding(.leading, 26)
+                    .padding(.top, 4)
             }
         }
         if model.mouse == nil && model.headset == nil {
-            HStack {
+            HStack(spacing: 8) {
                 Image(systemName: "headphones")
                     .foregroundColor(.secondary)
                 Text("No SteelSeries devices — check your dongles")
                     .foregroundColor(.secondary)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
         }
     }
 
-    // MARK: mouse settings
+    // MARK: - mouse
 
-    private var mouseControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Mouse", systemImage: "computermouse")
-                .font(.caption.bold())
-                .foregroundColor(.secondary)
-
-            HStack {
-                Text("Polling")
-                Spacer()
+    private var mouseSection: some View {
+        section("Mouse", systemImage: "computermouse") {
+            row("Polling (Hz)") {
                 Picker("", selection: $model.polling) {
                     ForEach(DeviceModel.pollingOptions, id: \.self) { hz in
-                        Text("\(hz) Hz").tag(hz)
+                        Text("\(hz)").tag(hz)
                     }
                 }
-                .pickerStyle(.menu)
+                .pickerStyle(.segmented)
                 .onChange(of: model.polling) { _ in model.setPolling() }
             }
 
-            HStack {
-                Text("DPI")
-                Spacer()
+            row("DPI presets") {
                 TextField("800:800, 1600:1600", text: $model.dpiText)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 150)
                     .onSubmit { model.applyDpi() }
                 Button("Set") { model.applyDpi() }
             }
-            Text("e.g. \"800:800, 1600:1600\" — up to 5 presets, X and Y separate")
+            Text("Up to 5 presets, \"X:Y\" per axis. Live only — Save writes to the mouse.")
                 .font(.caption2)
                 .foregroundColor(.secondary)
+                .padding(.leading, labelWidth + 8)
 
             HStack {
                 Text("Active preset: \(model.mouseDpiActive)")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundColor(.secondary)
                 Spacer()
                 Button("Save to mouse") { model.saveMouse() }
             }
+            .padding(.top, 2)
         }
     }
 
-    // MARK: headset settings
+    // MARK: - headset
 
-    private var headsetControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Headset", systemImage: "headphones")
-                .font(.caption.bold())
-                .foregroundColor(.secondary)
-
-            HStack {
-                Text("Sidetone")
+    private var headsetSection: some View {
+        section("Headset", systemImage: "headphones") {
+            row("Sidetone") {
                 Slider(
                     value: $model.sidetone,
                     in: 0 ... 3,
@@ -123,25 +113,21 @@ struct ContentView: View {
                     if !editing { model.setSidetone() }
                 }
                 Text(["off", "1", "2", "3"][Int(model.sidetone)])
-                    .frame(width: 34, alignment: .trailing)
-                    .font(.caption.monospacedDigit())
+                    .font(.callout.monospacedDigit())
+                    .frame(width: 30, alignment: .trailing)
             }
 
-            HStack {
-                Text("Sleep")
-                Spacer()
+            row("Sleep (min)") {
                 Picker("", selection: $model.inactiveMinutes) {
                     ForEach(DeviceModel.inactiveOptions, id: \.self) { m in
-                        Text("\(m) min").tag(m)
+                        Text("\(m)").tag(m)
                     }
                 }
-                .pickerStyle(.menu)
+                .pickerStyle(.segmented)
                 .onChange(of: model.inactiveMinutes) { _ in model.setInactive() }
             }
 
-            HStack {
-                Text("EQ")
-                Spacer()
+            row("Equalizer") {
                 Picker("", selection: $model.eqSelection) {
                     Text("Flat").tag("flat")
                     Text("Bass").tag("bass")
@@ -149,7 +135,6 @@ struct ContentView: View {
                     Text("Focus").tag("focus")
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 240)
                 .onChange(of: model.eqSelection) { newValue in
                     // "custom" just deselects the picker after a custom apply
                     guard newValue != "custom" else { return }
@@ -158,28 +143,11 @@ struct ContentView: View {
             }
 
             DisclosureGroup("Custom EQ (dB)", isExpanded: $model.showCustomEq) {
-                VStack(spacing: 6) {
-                    ForEach(0 ..< 2, id: \.self) { row in
-                        HStack(spacing: 8) {
+                VStack(spacing: 10) {
+                    ForEach(0 ..< 2, id: \.self) { bandRow in
+                        HStack(spacing: 6) {
                             ForEach(0 ..< 5, id: \.self) { col in
-                                let idx = row * 5 + col
-                                VStack(spacing: 1) {
-                                    Text("B\(idx + 1)")
-                                        .font(.system(size: 8))
-                                        .foregroundColor(.secondary)
-                                    Slider(
-                                        value: Binding(
-                                            get: { model.eqCustom[idx] },
-                                            set: { model.eqCustom[idx] = $0 }
-                                        ),
-                                        in: -12 ... 12,
-                                        step: 0.5
-                                    )
-                                    .frame(height: 14)
-                                    Text(DeviceModel.fmtEqBand(model.eqCustom[idx]))
-                                        .font(.system(size: 8).monospacedDigit())
-                                        .foregroundColor(.secondary)
-                                }
+                                eqBand(index: bandRow * 5 + col)
                             }
                         }
                     }
@@ -188,15 +156,37 @@ struct ContentView: View {
                         Button("Apply EQ") { model.applyEqCustom() }
                     }
                 }
-                .padding(.top, 4)
+                .padding(.vertical, 4)
             }
+            .font(.callout)
         }
     }
 
-    // MARK: footer
+    private func eqBand(index: Int) -> some View {
+        VStack(spacing: 3) {
+            Text("B\(index + 1)")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundColor(.secondary)
+            Slider(
+                value: Binding(
+                    get: { model.eqCustom[index] },
+                    set: { model.eqCustom[index] = $0 }
+                ),
+                in: -12 ... 12,
+                step: 0.5
+            )
+            .controlSize(.mini)
+            Text(DeviceModel.fmtEqBand(model.eqCustom[index]))
+                .font(.system(size: 9).monospacedDigit())
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - footer
 
     private var footer: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             HStack {
                 Toggle("Launch at login", isOn: Binding(
                     get: { model.loginItemOn },
@@ -204,26 +194,55 @@ struct ContentView: View {
                 ))
                 .controlSize(.small)
                 Spacer()
+                if let t = model.lastUpdated {
+                    Text(Self.timeFormatter.string(from: t))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
             }
+
             HStack(spacing: 8) {
                 if let err = model.lastError {
                     Text(err)
                         .font(.caption2)
                         .foregroundColor(.red)
                         .lineLimit(2)
-                        .frame(maxWidth: 180, alignment: .leading)
-                }
-                Spacer()
-                if let t = model.lastUpdated {
-                    Text(Self.timeFormatter.string(from: t))
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Spacer()
                 }
                 Button("Refresh") { model.refreshStatus() }
                     .controlSize(.small)
                 Button("Quit") { NSApp.terminate(nil) }
                     .controlSize(.small)
             }
+        }
+    }
+
+    // MARK: - building blocks
+
+    private func section<Content: View>(
+        _ title: String,
+        systemImage: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: systemImage)
+                .font(.caption.bold())
+                .foregroundColor(.secondary)
+            content()
+        }
+    }
+
+    private func row<Content: View>(
+        _ label: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(label)
+                .font(.callout)
+                .frame(width: labelWidth, alignment: .leading)
+            content()
         }
     }
 
@@ -234,7 +253,7 @@ struct ContentView: View {
     }()
 }
 
-// MARK: - device row
+// MARK: - device card
 
 struct DeviceRow: View {
     let icon: String
@@ -246,26 +265,40 @@ struct DeviceRow: View {
     let discrete: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.title3)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.headline)
-                BatteryBar(percent: percent, discrete: discrete)
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.accentColor.opacity(0.14))
+                    .frame(width: 34, height: 34)
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .medium))
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(name)
+                        .font(.headline)
+                    if charging {
+                        Image(systemName: "bolt.fill")
+                            .font(.caption)
+                            .foregroundColor(.green)
+                    }
+                    if offline {
+                        Text("offline")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                BatteryBar(percent: percent)
             }
             Spacer()
-            if charging {
-                Image(systemName: "bolt.fill")
-                    .foregroundColor(.green)
-            }
-            if offline {
-                Text("offline")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            } else {
+            VStack(alignment: .trailing, spacing: 2) {
                 Text(percentText)
                     .font(.title3.monospacedDigit())
+                if discrete {
+                    Text("4-level")
+                        .font(.system(size: 9))
+                        .foregroundColor(.secondary)
+                }
             }
         }
     }
@@ -275,7 +308,6 @@ struct DeviceRow: View {
 
 struct BatteryBar: View {
     let percent: Double
-    let discrete: Bool
 
     private var color: Color {
         if percent <= 20 { return .red }
@@ -287,22 +319,14 @@ struct BatteryBar: View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.secondary.opacity(0.25))
-                    .frame(height: 8)
+                    .fill(Color.secondary.opacity(0.22))
                 Capsule()
                     .fill(color)
-                    .frame(width: max(6, geo.size.width * percent / 100), height: 8)
+                    .frame(width: max(6, geo.size.width * percent / 100))
             }
         }
         .frame(height: 8)
-        .overlay(alignment: .trailing) {
-            if discrete {
-                Text("4 levels")
-                    .font(.system(size: 7))
-                    .foregroundColor(.secondary)
-                    .offset(x: 34)
-            }
-        }
+        .accessibilityLabel("Battery \(Int(percent))%")
     }
 }
 
@@ -313,30 +337,33 @@ struct ChatMixView: View {
     let chat: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text("ChatMix")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                Spacer()
-                Text("game \(game)% · chat \(chat)%")
-                    .font(.caption.monospacedDigit())
-                    .foregroundColor(.secondary)
-            }
+        VStack(spacing: 4) {
+            chatRow("GAME", value: game, color: .blue)
+            chatRow("CHAT", value: chat, color: .purple)
+        }
+        .padding(.leading, 46) // align with the device name column
+    }
+
+    private func chatRow(_ label: String, value: Int, color: Color) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(.secondary)
+                .frame(width: 34, alignment: .leading)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.secondary.opacity(0.2))
+                        .fill(Color.secondary.opacity(0.18))
                     Capsule()
-                        .fill(Color.blue.opacity(0.7))
-                        .frame(width: geo.size.width * Double(game) / 100)
-                    Capsule()
-                        .fill(Color.purple.opacity(0.7))
-                        .frame(width: geo.size.width * Double(chat) / 100)
-                        .offset(x: geo.size.width * Double(game) / 100)
+                        .fill(color.opacity(0.8))
+                        .frame(width: geo.size.width * Double(value) / 100)
                 }
             }
-            .frame(height: 6)
+            .frame(height: 5)
+            Text("\(value)")
+                .font(.caption.monospacedDigit())
+                .foregroundColor(.secondary)
+                .frame(width: 26, alignment: .trailing)
         }
     }
 }
